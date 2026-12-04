@@ -1,0 +1,57 @@
+name: Build ES3C28P Touch Firmware
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    container:
+      image: espressif/idf:release-v6.1
+    steps:
+      - name: Checkout patch repo
+        uses: actions/checkout@v4
+
+      - name: Clone xiaozhi-esp32 v2.6.0
+        run: |
+          git clone --depth 1 --branch v2.6.0 \
+            https://github.com/78/xiaozhi-esp32.git /tmp/xiaozhi
+
+      - name: Apply ES3C28P board patch
+        run: |
+          BOARD=/tmp/xiaozhi/main/boards/quandong/esp32-s3-spi-2.8
+          cp patch/modified/config.h "$BOARD/config.h"
+          cp patch/modified/quandong_s3_dev_board.cc "$BOARD/quandong_s3_dev_board.cc"
+          diff -u patch/original/config.h patch/modified/config.h || true
+
+      - name: Build firmware
+        working-directory: /tmp/xiaozhi
+        run: |
+          source "$IDF_PATH/export.sh"
+          python scripts/build.py quandong/esp32-s3-spi-2.8 \
+            --name quandong-s3-dev \
+            --language zh-CN
+          ls -lh build/merged-binary.bin
+
+      - name: Collect firmware into workspace
+        run: |
+          cp /tmp/xiaozhi/build/merged-binary.bin ./merged-binary.bin
+          sha256sum merged-binary.bin
+          ls -lh merged-binary.bin
+
+      - name: Publish firmware as release asset
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v2.6.0-touch-${{ github.run_number }}
+          name: ES3C28P touch firmware
+          body: |
+            Base: 78/xiaozhi-esp32 v2.6.0 (quandong-s3-dev)
+            Added: FT6336G touch input, on-screen VOL-/VOL+/MUTE/TALK buttons
+            Language: zh-CN / wake word 你好小智
+            Board patch: patch/modified/ in this repository
+          files: ./merged-binary.bin
