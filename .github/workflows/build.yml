@@ -30,6 +30,7 @@ jobs:
           diff -u patch/original/config.h patch/modified/config.h || true
 
       - name: Build firmware
+        shell: bash
         working-directory: /tmp/xiaozhi
         run: |
           source "$IDF_PATH/export.sh"
