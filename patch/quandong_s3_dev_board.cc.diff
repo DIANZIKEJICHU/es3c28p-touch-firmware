@@ -1,0 +1,129 @@
+--- a/quandong_s3_dev_board.cc
++++ b/quandong_s3_dev_board.cc
+@@ -11,6 +11,9 @@
+ #include <driver/i2c_master.h>
+ #include <driver/spi_common.h>
+ #include <wifi_station.h>
++#include <esp_lcd_touch_ft5x06.h>
++#include <esp_lvgl_port.h>
++#include "lvgl.h"
+ 
+ #define TAG "QuandongS3DevBoard"
+ 
+@@ -44,7 +47,10 @@
+ private:
+     i2c_master_bus_handle_t codec_i2c_bus_;
+     Button boot_button_;
++    esp_lcd_touch_handle_t tp_ = nullptr;
+     LcdDisplay* display_ = nullptr;
++    bool muted_ = false;
++    int saved_volume_ = 70;
+ 
+     void InitializeI2c() {
+         i2c_master_bus_config_t i2c_bus_cfg = {
+@@ -85,6 +91,96 @@
+         gpio_set_level(AUDIO_PA_ENABLE_PIN, 0);
+     }
+ 
++    // FT6336G 触摸：驱动来自 espressif/esp_lcd_touch_ft5x06（已在 main/idf_component.yml 中）
++    // 与同厂 4.0 寸板 esp32-s3-spi-4.0.cc 的实现一致，复用同一条 I2C 总线
++    void InitializeTouch() {
++        esp_lcd_touch_config_t tp_cfg = {
++            .x_max = DISPLAY_WIDTH,
++            .y_max = DISPLAY_HEIGHT,
++            .rst_gpio_num = TOUCH_RST_PIN,
++            .int_gpio_num = TOUCH_INT_PIN,
++            .levels = { .reset = 0, .interrupt = 0 },
++            // 2.8 寸板横屏：SWAP_XY=true / MIRROR_Y=true，触摸方向需实测校准
++            .flags = { .swap_xy = 0, .mirror_x = 0, .mirror_y = 0 },
++        };
++        esp_lcd_panel_io_handle_t tp_io_handle = nullptr;
++        esp_lcd_panel_io_i2c_config_t tp_io_config = ESP_LCD_TOUCH_IO_I2C_FT5x06_CONFIG();
++        tp_io_config.scl_speed_hz = 400 * 1000;
++        ESP_ERROR_CHECK(esp_lcd_new_panel_io_i2c(codec_i2c_bus_, &tp_io_config, &tp_io_handle));
++        ESP_LOGI(TAG, "Initialize touch controller FT6336G");
++        ESP_ERROR_CHECK(esp_lcd_touch_new_i2c_ft5x06(tp_io_handle, &tp_cfg, &tp_));
++
++        const lvgl_port_touch_cfg_t touch_cfg = {
++            .disp = lv_display_get_default(),
++            .handle = tp_,
++        };
++        lvgl_port_add_touch(&touch_cfg);
++    }
++
++    // 屏幕底部按钮条：VOL- / VOL+ / MUTE / TALK（320x240 横屏，四个 68x40 按钮）
++    // 板上没有物理音量键（config.h 里 VOLUME_UP/DOWN = GPIO_NUM_NC），改用触摸按钮
++    static void OnTalkClicked(lv_event_t* e) {
++        Application::GetInstance().ToggleChatState();
++    }
++
++    static void OnVolDown(lv_event_t* e) {
++        auto* self = static_cast<QuandongS3DevBoard*>(lv_event_get_user_data(e));
++        self->ChangeVolume(-10);
++    }
++
++    static void OnVolUp(lv_event_t* e) {
++        auto* self = static_cast<QuandongS3DevBoard*>(lv_event_get_user_data(e));
++        self->ChangeVolume(+10);
++    }
++
++    static void OnMute(lv_event_t* e) {
++        auto* self = static_cast<QuandongS3DevBoard*>(lv_event_get_user_data(e));
++        self->ToggleMute();
++    }
++
++    void ChangeVolume(int delta) {
++        auto codec = GetAudioCodec();
++        int volume = codec->output_volume() + delta;
++        if (volume < 0)  volume = 0;
++        if (volume > 100) volume = 100;
++        codec->SetOutputVolume(volume);
++        muted_ = false;
++    }
++
++    void ToggleMute() {
++        auto codec = GetAudioCodec();
++        if (!muted_) {
++            saved_volume_ = codec->output_volume();
++            codec->SetOutputVolume(0);
++            muted_ = true;
++        } else {
++            codec->SetOutputVolume(saved_volume_ > 0 ? saved_volume_ : 70);
++            muted_ = false;
++        }
++    }
++
++    static lv_obj_t* MakeButton(const char* text, int x, uint32_t color,
++                                lv_event_cb_t cb, void* user_data) {
++        lv_obj_t* btn = lv_button_create(lv_screen_active());
++        lv_obj_set_size(btn, 68, 40);
++        lv_obj_align(btn, LV_ALIGN_BOTTOM_LEFT, x, -6);
++        lv_obj_set_style_bg_color(btn, lv_color_hex(color), 0);
++        lv_obj_set_style_bg_opa(btn, LV_OPA_COVER, 0);
++        lv_obj_t* label = lv_label_create(btn);
++        lv_label_set_text(label, text);
++        lv_obj_center(label);
++        lv_obj_move_foreground(btn);
++        lv_obj_add_event_cb(btn, cb, LV_EVENT_CLICKED, user_data);
++        return btn;
++    }
++
++    void InitializeScreenButtons() {
++        MakeButton("VOL-", 8,   0x444444, OnVolDown, this);
++        MakeButton("VOL+", 84,  0x444444, OnVolUp,   this);
++        MakeButton("MUTE", 160, 0x8A4B08, OnMute,    this);
++        MakeButton("TALK", 236, 0x2C6BED, OnTalkClicked, nullptr);
++    }
++
+     void InitializeButtons() {
+         // 与 bread-compact-wifi 一致：启动期间按下 BOOT 进入配网，否则切换对话状态
+         boot_button_.OnClick([this]() {
+@@ -144,6 +240,8 @@
+         InitializeSpi();
+         InitializeAudioPaEnable();
+         InitializeIli9341Display();
++        InitializeTouch();
++        InitializeScreenButtons();
+         InitializeButtons();
+         GetBacklight()->SetBrightness(100);
+     }

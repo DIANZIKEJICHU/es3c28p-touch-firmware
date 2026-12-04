@@ -1,0 +1,12 @@
+--- a/config.h
++++ b/config.h
+@@ -54,4 +54,9 @@
+ #define DISPLAY_BACKLIGHT_PIN          GPIO_NUM_45
+ #define DISPLAY_BACKLIGHT_OUTPUT_INVERT false
+ 
++// FT6336G 电容触摸，与 ES8311/扩展口共用 I2C 总线（IO15 SCL / IO16 SDA）
++// 触摸芯片地址 0x38；RST / INT 与同厂 4.0 寸板定义一致
++#define TOUCH_RST_PIN GPIO_NUM_18
++#define TOUCH_INT_PIN GPIO_NUM_17
++
+ #endif // _BOARD_CONFIG_H_
